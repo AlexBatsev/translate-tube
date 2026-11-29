@@ -85,6 +85,7 @@ async function poll() {
     $('video-title').textContent = info.title;
   }
   state.analysis?.setPosition(info.ms);
+  retryBlocked();
   tickLoop();
   updateActive();
   saveProgress();
@@ -226,11 +227,26 @@ async function togglePlay() {
 
 let loading = false;
 
-async function loadTranscript(retry = 0) {
+// YouTube often sends no subtitles to a tab whose video has not started yet
+// (a tab opened while another video plays, or during an ad). Ask again by
+// itself while the video plays, a few times, before asking the user.
+const AUTO_TRIES = 8;
+let blocked = null; // { videoId, tries, at }
+
+function retryBlocked() {
+  if (!blocked || loading || blocked.videoId !== state.videoId || state.paused) return;
+  if (blocked.tries >= AUTO_TRIES || Date.now() - blocked.at < 4000) return;
+  loadTranscript(0, { auto: true });
+}
+
+async function loadTranscript(retry = 0, { auto = false } = {}) {
   if (loading) return;
   loading = true;
   const videoId = state.videoId;
-  setTranscriptStatus('<span class="spinner"></span>Loading transcript…');
+  if (!auto) {
+    blocked = null;
+    setTranscriptStatus('<span class="spinner"></span>Loading transcript…');
+  }
   try {
     const r = await toTab({ type: 'tt:transcript', lang: state.settings.learningLang });
     if (videoId !== state.videoId) return;
@@ -240,18 +256,28 @@ async function loadTranscript(retry = 0) {
         setTimeout(() => loadTranscript(retry + 1), 1200);
         return;
       }
+      if (r?.reason === 'blocked' || !r || r.reason === 'error') {
+        blocked = blocked?.videoId === videoId ? { ...blocked, tries: blocked.tries + (auto ? 1 : 0), at: Date.now() } : { videoId, tries: 0, at: Date.now() };
+        if (blocked.tries < AUTO_TRIES) {
+          setTranscriptStatus(
+            `<span class="spinner"></span>Waiting for YouTube to send the subtitles. They come once the video plays${state.paused ? ': press play' : ''}. <button class="link" data-action="retry-transcript">Try again now</button>`
+          );
+          return;
+        }
+      }
       const what = state.shorts ? 'This Short' : 'This video';
       const why = {
         'no-captions': `${what} has no subtitles, so there is no transcript.${state.shorts ? ' Most Shorts have none.' : ''}`,
         'no-language': `${what} has no subtitles in your learning language. It has: ${escapeHtml((r.available || []).join(', '))}. <button class="link" data-action="open-settings">Change the language</button>`,
         blocked: state.shorts
           ? 'YouTube did not return subtitles for this Short. <button class="link" data-action="retry-transcript">Try again</button>'
-          : 'YouTube did not return the subtitles. Press <b>C</b> on the video to turn subtitles on once, then <button class="link" data-action="retry-transcript">try again</button>.',
+          : 'YouTube still sends no subtitles. Press <b>C</b> on the video to turn subtitles on once, then <button class="link" data-action="retry-transcript">try again</button>. If that does not help, refresh the YouTube tab.',
         'not-ready': 'The video page is still loading. <button class="link" data-action="retry-transcript">Try again</button>'
       }[r?.reason] ?? 'Could not load the transcript. <button class="link" data-action="retry-transcript">Try again</button>';
       setTranscriptStatus(why);
       return;
     }
+    blocked = null;
     state.sentences = buildSentences(parseJson3(r.json));
     setTranscriptStatus(
       `${state.sentences.length} lines${r.track.kind === 'asr' ? ' · auto-generated subtitles: sentences may be split imperfectly' : ''}.` +
