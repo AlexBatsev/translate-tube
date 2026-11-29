@@ -202,6 +202,10 @@ try {
   await until(() => panel.locator('#popover .translation').count(), 'popover');
   await until(() => panel.locator('#popover .note').count(), 'memory note');
   assert.equal(seen.ai.filter((x) => x.kind === 'note').length, 1);
+  await panel.locator('.video-title').click();
+  await until(() => panel.locator('#popover').isHidden(), 'a click outside closes the translation');
+  await panel.locator('.line[data-id="3"] .hl').click();
+  await until(() => panel.locator('#popover .translation').count(), 'popover again');
   await panel.keyboard.press('a');
   await until(() => panel.locator('#cards-count').textContent().then((t) => t === '1'), 'draft added');
   step('a word opens with its translation, gets its note on demand, and A adds it');

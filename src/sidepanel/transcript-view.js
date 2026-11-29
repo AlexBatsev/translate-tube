@@ -273,6 +273,14 @@ export function hidePopover({ resume = true } = {}) {
 }
 $('popover-close').addEventListener('click', () => hidePopover());
 
+// A click anywhere outside the translation closes it. A click on another word
+// opens that word instead, and dragging over a phrase looks the phrase up.
+document.addEventListener('click', (e) => {
+  if ($('popover').hidden || e.target.closest?.('#popover, .toast, .w, [data-h]')) return;
+  if (String(window.getSelection() || '').trim().includes(' ')) return;
+  hidePopover();
+});
+
 function pauseIfNeeded() {
   if (state.settings.pauseOnClick && !state.paused) {
     toTab({ type: 'tt:pause' });
