@@ -215,7 +215,20 @@ $('legend-btn').addEventListener('click', () => {
 
 // ---- clicks and selections ----
 
-$('transcript').addEventListener('click', (e) => {
+// The element under the pointer when the button went down. Lines can be
+// repainted while the button is held (analysis results arriving), and then
+// the click itself lands on the line instead of the word.
+let downTarget = null;
+document.addEventListener('mousedown', (e) => (downTarget = e.target), true);
+
+function clickTarget(e) {
+  if (e.target.closest?.('.w, [data-h], .ts')) return e.target;
+  const now = document.elementFromPoint(e.clientX, e.clientY);
+  return now?.closest?.('.w, [data-h], .ts') ? now : e.target;
+}
+
+$('transcript').addEventListener('click', (ev) => {
+  const e = { target: clickTarget(ev) };
   const ts = e.target.closest('.ts');
   if (ts) {
     toTab({ type: 'tt:seek', ms: Number(ts.dataset.ms) });
@@ -273,13 +286,23 @@ export function hidePopover({ resume = true } = {}) {
 }
 $('popover-close').addEventListener('click', () => hidePopover());
 
-// A click anywhere outside the translation closes it. A click on another word
-// opens that word instead, and dragging over a phrase looks the phrase up.
+// A click anywhere outside the translation closes it, and the video stays as
+// it is. A click on another word opens that word instead, and dragging over
+// a phrase looks the phrase up. Clicks made with the keyboard (Space or Enter
+// on a button) do not count.
 document.addEventListener('click', (e) => {
-  if ($('popover').hidden || e.target.closest?.('#popover, .toast, .w, [data-h]')) return;
+  if ($('popover').hidden || e.detail === 0) return;
+  const hit = (el) => el?.closest?.('#popover, .toast, .w, [data-h]');
+  if (hit(e.target) || hit(downTarget) || hit(clickTarget(e))) return;
   if (String(window.getSelection() || '').trim().includes(' ')) return;
-  hidePopover();
+  hidePopover({ resume: false });
 });
+
+// Space plays or pauses the video (see sidepanel.js). After that the user is
+// in charge, so closing the translation leaves the video alone.
+export function userPlayedOrPaused() {
+  pausedByUs = false;
+}
 
 function pauseIfNeeded() {
   if (state.settings.pauseOnClick && !state.paused) {
