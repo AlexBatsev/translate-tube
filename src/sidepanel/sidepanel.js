@@ -1,10 +1,11 @@
 // Side panel shell: tabs, video tracking, transcript loading and analysis.
 import { $, state, on, emit, bg, toTab, toast, escapeHtml, fmtTime } from './core.js';
 import { getSettings, getWordSets, undoKnown, getHistory, rememberVideo, videoUrl } from '../lib/storage.js';
-import { parseJson3, buildSentences, sentenceAt } from '../lib/transcript.js';
+import { parseJson3, buildSentences } from '../lib/transcript.js';
 import { TranscriptAnalysis } from '../lib/analysis.js';
 import { getDrafts } from '../lib/drafts.js';
-import { renderTranscript, refreshLines, updateActive, renderAnalysisState, setTranscriptStatus, hidePopover } from './transcript-view.js';
+import { renderTranscript, refreshLines, updateActive, renderAnalysisState, setTranscriptStatus, hidePopover, tickLoop, videoStartedPlaying } from './transcript-view.js';
+import './level.js';
 import { resetPrep, render as renderPrep } from './prepare.js';
 import { renderCards, refreshCount } from './cards.js';
 
@@ -45,7 +46,7 @@ document.addEventListener('click', (e) => {
 // ?tabId=N pins the panel to one tab (used when opening the panel page in a
 // normal tab for debugging and automated tests).
 const pinnedTabId = Number(new URLSearchParams(location.search).get('tabId')) || null;
-const YOUTUBE = /^https:\/\/(www|m)\.youtube\.com\//;
+const YOUTUBE = /^https:\/\/www\.youtube\.com\//;
 
 async function findTab() {
   if (pinnedTabId) {
@@ -77,12 +78,15 @@ async function poll() {
   missedPolls = 0;
   if (info.videoId !== state.videoId) onVideoChange(info);
   state.ms = info.ms;
-  state.paused = info.paused;
+  setPaused(info.paused);
   state.shorts = info.shorts;
   if (info.title && info.title !== state.title) {
     state.title = info.title;
     $('video-title').textContent = info.title;
   }
+  state.analysis?.setPosition(info.ms);
+  retryBlocked();
+  tickLoop();
   updateActive();
   saveProgress();
 }
@@ -202,22 +206,57 @@ async function undoLastKnown() {
 }
 $('undo-known').addEventListener('click', undoLastKnown);
 document.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.target.closest?.('input, textarea, select')) return;
   if (e.key === 'u' || e.key === 'U') {
     e.preventDefault();
     undoLastKnown();
+  } else if (e.key === ' ') {
+    // Space plays and pauses the video, as on YouTube, instead of scrolling
+    // the panel. (In Prepare, Space shows the translation; that handler runs first.)
+    e.preventDefault();
+    togglePlay();
   }
 });
+
+// Space must not also press the button that has the focus.
+document.addEventListener('keyup', (e) => {
+  if (e.key === ' ' && !e.target.closest?.('input, textarea, select')) e.preventDefault();
+});
+
+async function togglePlay() {
+  const info = await toTab({ type: 'tt:toggle' });
+  if (info) setPaused(info.paused);
+}
+
+function setPaused(paused) {
+  if (state.paused && !paused) videoStartedPlaying();
+  state.paused = paused;
+}
 
 // ---------- transcript + analysis ----------
 
 let loading = false;
 
-async function loadTranscript(retry = 0) {
+// YouTube often sends no subtitles to a tab whose video has not started yet
+// (a tab opened while another video plays, or during an ad). Ask again by
+// itself while the video plays, a few times, before asking the user.
+const AUTO_TRIES = 8;
+let blocked = null; // { videoId, tries, at }
+
+function retryBlocked() {
+  if (!blocked || loading || blocked.videoId !== state.videoId || state.paused) return;
+  if (blocked.tries >= AUTO_TRIES || Date.now() - blocked.at < 4000) return;
+  loadTranscript(0, { auto: true });
+}
+
+async function loadTranscript(retry = 0, { auto = false } = {}) {
   if (loading) return;
   loading = true;
   const videoId = state.videoId;
-  setTranscriptStatus('<span class="spinner"></span>Loading transcript…');
+  if (!auto) {
+    blocked = null;
+    setTranscriptStatus('<span class="spinner"></span>Loading transcript…');
+  }
   try {
     const r = await toTab({ type: 'tt:transcript', lang: state.settings.learningLang });
     if (videoId !== state.videoId) return;
@@ -227,18 +266,28 @@ async function loadTranscript(retry = 0) {
         setTimeout(() => loadTranscript(retry + 1), 1200);
         return;
       }
+      if (r?.reason === 'blocked' || !r || r.reason === 'error') {
+        blocked = blocked?.videoId === videoId ? { ...blocked, tries: blocked.tries + (auto ? 1 : 0), at: Date.now() } : { videoId, tries: 0, at: Date.now() };
+        if (blocked.tries < AUTO_TRIES) {
+          setTranscriptStatus(
+            `<span class="spinner"></span>Waiting for YouTube to send the subtitles. They come once the video plays${state.paused ? ': press play' : ''}. <button class="link" data-action="retry-transcript">Try again now</button>`
+          );
+          return;
+        }
+      }
       const what = state.shorts ? 'This Short' : 'This video';
       const why = {
         'no-captions': `${what} has no subtitles, so there is no transcript.${state.shorts ? ' Most Shorts have none.' : ''}`,
         'no-language': `${what} has no subtitles in your learning language. It has: ${escapeHtml((r.available || []).join(', '))}. <button class="link" data-action="open-settings">Change the language</button>`,
         blocked: state.shorts
           ? 'YouTube did not return subtitles for this Short. <button class="link" data-action="retry-transcript">Try again</button>'
-          : 'YouTube did not return the subtitles. Press <b>C</b> on the video to turn subtitles on once, then <button class="link" data-action="retry-transcript">try again</button>.',
+          : 'YouTube still sends no subtitles. Press <b>C</b> on the video to turn subtitles on once, then <button class="link" data-action="retry-transcript">try again</button>. If that does not help, refresh the YouTube tab.',
         'not-ready': 'The video page is still loading. <button class="link" data-action="retry-transcript">Try again</button>'
       }[r?.reason] ?? 'Could not load the transcript. <button class="link" data-action="retry-transcript">Try again</button>';
       setTranscriptStatus(why);
       return;
     }
+    blocked = null;
     state.sentences = buildSentences(parseJson3(r.json));
     setTranscriptStatus(
       `${state.sentences.length} lines${r.track.kind === 'asr' ? ' · auto-generated subtitles: sentences may be split imperfectly' : ''}.` +
@@ -261,7 +310,7 @@ function startAnalysis() {
     settings: state.settings,
     videoId: state.videoId,
     sentences: state.sentences,
-    startId: Math.max(0, sentenceAt(state.sentences, state.ms)),
+    ms: state.ms,
     // Coalesce progress updates into one repaint per frame.
     onUpdate: (ids) => {
       const first = !pending;
@@ -354,10 +403,11 @@ chrome.storage.onChanged.addListener(async (changes) => {
   renderPrep();
   updateUndo();
   if (!state.settings.setupDone) {
-    setTranscriptStatus('Finish the <button class="link" data-action="open-setup">quick setup</button> first (about 2 minutes).');
+    setTranscriptStatus('Finish the <button class="link" data-action="open-setup">quick setup</button> first.');
   }
   await findTab();
   refreshCount();
+  bg('bg:ankiWords').catch(() => {}); // cards made in Anki since last time
   setInterval(poll, 250);
   poll();
 })();
