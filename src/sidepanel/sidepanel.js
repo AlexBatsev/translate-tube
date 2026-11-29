@@ -4,7 +4,7 @@ import { getSettings, getWordSets, undoKnown, getHistory, rememberVideo, videoUr
 import { parseJson3, buildSentences } from '../lib/transcript.js';
 import { TranscriptAnalysis } from '../lib/analysis.js';
 import { getDrafts } from '../lib/drafts.js';
-import { renderTranscript, refreshLines, updateActive, renderAnalysisState, setTranscriptStatus, hidePopover, tickLoop, userPlayedOrPaused } from './transcript-view.js';
+import { renderTranscript, refreshLines, updateActive, renderAnalysisState, setTranscriptStatus, hidePopover, tickLoop, videoStartedPlaying } from './transcript-view.js';
 import './level.js';
 import { resetPrep, render as renderPrep } from './prepare.js';
 import { renderCards, refreshCount } from './cards.js';
@@ -78,7 +78,7 @@ async function poll() {
   missedPolls = 0;
   if (info.videoId !== state.videoId) onVideoChange(info);
   state.ms = info.ms;
-  state.paused = info.paused;
+  setPaused(info.paused);
   state.shorts = info.shorts;
   if (info.title && info.title !== state.title) {
     state.title = info.title;
@@ -224,9 +224,13 @@ document.addEventListener('keyup', (e) => {
 });
 
 async function togglePlay() {
-  userPlayedOrPaused();
   const info = await toTab({ type: 'tt:toggle' });
-  if (info) state.paused = info.paused;
+  if (info) setPaused(info.paused);
+}
+
+function setPaused(paused) {
+  if (state.paused && !paused) videoStartedPlaying();
+  state.paused = paused;
 }
 
 // ---------- transcript + analysis ----------

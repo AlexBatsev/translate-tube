@@ -215,20 +215,29 @@ $('legend-btn').addEventListener('click', () => {
 
 // ---- clicks and selections ----
 
-// The element under the pointer when the button went down. Lines can be
-// repainted while the button is held (analysis results arriving), and then
-// the click itself lands on the line instead of the word.
-let downTarget = null;
-document.addEventListener('mousedown', (e) => (downTarget = e.target), true);
+// While a translation is open, a click (or a drag) anywhere outside it only
+// closes it: it does not open another word, and the video stays as it is.
+let closingClick = false;
+document.addEventListener(
+  'mousedown',
+  (e) => {
+    closingClick = !$('popover').hidden && !e.target.closest?.('#popover, .toast');
+  },
+  true
+);
+document.addEventListener(
+  'click',
+  (e) => {
+    if (!closingClick || e.detail === 0) return;
+    closingClick = false;
+    e.stopPropagation();
+    e.preventDefault();
+    hidePopover({ resume: false });
+  },
+  true
+);
 
-function clickTarget(e) {
-  if (e.target.closest?.('.w, [data-h], .ts')) return e.target;
-  const now = document.elementFromPoint(e.clientX, e.clientY);
-  return now?.closest?.('.w, [data-h], .ts') ? now : e.target;
-}
-
-$('transcript').addEventListener('click', (ev) => {
-  const e = { target: clickTarget(ev) };
+$('transcript').addEventListener('click', (e) => {
   const ts = e.target.closest('.ts');
   if (ts) {
     toTab({ type: 'tt:seek', ms: Number(ts.dataset.ms) });
@@ -250,6 +259,7 @@ $('transcript').addEventListener('click', (ev) => {
 });
 
 $('transcript').addEventListener('mouseup', () => {
+  if (closingClick) return; // this click only closes the open translation
   const sel = window.getSelection();
   const text = String(sel || '').replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
   if (!text.includes(' ')) return;
@@ -286,22 +296,11 @@ export function hidePopover({ resume = true } = {}) {
 }
 $('popover-close').addEventListener('click', () => hidePopover());
 
-// A click anywhere outside the translation closes it, and the video stays as
-// it is. A click on another word opens that word instead, and dragging over
-// a phrase looks the phrase up. Clicks made with the keyboard (Space or Enter
-// on a button) do not count.
-document.addEventListener('click', (e) => {
-  if ($('popover').hidden || e.detail === 0) return;
-  const hit = (el) => el?.closest?.('#popover, .toast, .w, [data-h]');
-  if (hit(e.target) || hit(downTarget) || hit(clickTarget(e))) return;
-  if (String(window.getSelection() || '').trim().includes(' ')) return;
-  hidePopover({ resume: false });
-});
-
-// Space plays or pauses the video (see sidepanel.js). After that the user is
-// in charge, so closing the translation leaves the video alone.
-export function userPlayedOrPaused() {
+// The video started playing (Space, the player, Replay…): the translation
+// gets out of the way.
+export function videoStartedPlaying() {
   pausedByUs = false;
+  if (!$('popover').hidden) hidePopover({ resume: false });
 }
 
 function pauseIfNeeded() {
