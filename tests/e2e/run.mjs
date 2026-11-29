@@ -206,25 +206,25 @@ try {
   await until(() => panel.locator('#popover').isHidden(), 'a click outside closes the translation');
   await panel.locator('.line[data-id="3"] .hl').click();
   await until(() => panel.locator('#popover .translation').count(), 'popover again');
-  // Another word while a translation is open opens that word.
+  // With a translation open, a click on another word only closes it.
   await panel.locator('.line[data-id="7"] .hl').click();
-  await until(() => panel.locator('#popover .term').textContent().then((t) => /blew it/.test(t)).catch(() => false), 'another highlighted word opens', 5000);
-  await panel.locator('.line[data-id="5"] .w').first().click();
-  await until(() => panel.locator('#popover:not([hidden]) .term').textContent().then((t) => /This|plain/i.test(t)).catch(() => false), 'a plain word opens', 5000);
+  await until(() => panel.locator('#popover').isHidden(), 'another word closes the translation');
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(await panel.locator('#popover').isHidden(), true, 'and does not open the other word');
+  // The video starting to play closes it too (here: Space, with a button focused).
+  await yt.evaluate(() => document.querySelector('video').pause());
   await panel.locator('.line[data-id="3"] .hl').click();
-  await until(() => panel.locator('#popover .term').textContent().then((t) => /reluctant/.test(t)).catch(() => false), 'back to the first word', 5000);
-  // Space with a translation open (and a button focused): the video plays,
-  // the translation stays open.
+  await until(() => panel.locator('#popover .translation').count(), 'popover again');
   await panel.locator('#legend-btn').focus();
-  const wasPaused = await yt.evaluate(() => document.querySelector('video').paused);
   await panel.keyboard.press(' ');
-  await until(() => yt.evaluate(() => document.querySelector('video').paused).then((p) => p !== wasPaused), 'Space toggles the video');
-  assert.equal(await panel.locator('#popover').isVisible(), true, 'Space keeps the translation open');
+  await until(() => yt.evaluate(() => !document.querySelector('video').paused), 'Space plays the video');
+  await until(() => panel.locator('#popover').isHidden(), 'playing closes the translation');
   assert.equal(await panel.locator('#legend').isVisible(), false, 'Space does not press the focused button');
   await panel.keyboard.press(' ');
-  await panel.locator('#transcript').focus();
+  await until(() => yt.evaluate(() => document.querySelector('video').paused), 'Space pauses again');
   // A click outside closes it and leaves the video paused.
-  await yt.evaluate(() => document.querySelector('video').pause());
+  await panel.locator('.line[data-id="3"] .hl').click();
+  await until(() => panel.locator('#popover .translation').count(), 'popover again');
   await panel.locator('.video-title').click();
   await until(() => panel.locator('#popover').isHidden(), 'closed by a click outside');
   await new Promise((r) => setTimeout(r, 600));
