@@ -118,6 +118,7 @@ const ctx = await chromium.launchPersistentContext(profile, {
   args: [`--disable-extensions-except=${root}`, `--load-extension=${root}`, '--autoplay-policy=no-user-gesture-required']
 });
 const step = (name) => console.log(`ok - ${name}`);
+let captionsOn = false;
 const until = async (fn, what, ms = 8000) => {
   const t = Date.now();
   for (;;) {
@@ -131,7 +132,8 @@ const until = async (fn, what, ms = 8000) => {
 try {
   await ctx.route('https://www.youtube.com/**', (route) => {
     const url = new URL(route.request().url());
-    if (url.pathname === '/api/timedtext') return route.fulfill({ json: json3 });
+    // Like YouTube in a tab whose video has not played yet: no subtitles at first.
+    if (url.pathname === '/api/timedtext') return route.fulfill(captionsOn ? { json: json3 } : { body: '' });
     if (url.pathname === '/media.wav') {
       // Range requests, so the player can seek.
       const m = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range ?? '');
@@ -173,8 +175,16 @@ try {
   const panel = await ctx.newPage();
   panel.on('pageerror', (e) => console.log('panel error:', e.message));
   await panel.goto(`${base}/src/sidepanel/sidepanel.html?tabId=${tab.id}`);
-  await until(() => panel.locator('.line').count().then((n) => n === LINES), 'transcript lines');
-  step('transcript loads');
+  await until(() => panel.locator('#transcript-status').textContent().then((t) => /Waiting for YouTube/.test(t)), 'waiting for subtitles');
+  captionsOn = true;
+  await yt.evaluate(() => document.querySelector('video').play());
+  await until(() => panel.locator('.line').count().then((n) => n === LINES), 'transcript lines', 15000);
+  await yt.evaluate(() => {
+    const v = document.querySelector('video');
+    v.pause();
+    v.currentTime = 0;
+  });
+  step('when YouTube holds back the subtitles, the panel waits and loads them once the video plays');
 
   await until(() => panel.locator('.line[data-id="3"] .hl').count(), 'hard word highlighted');
   await until(async () => !(await panel.locator('#analysis-state .spinner').count()), 'analysis idle');
