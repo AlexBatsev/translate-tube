@@ -4,7 +4,7 @@ import { getSettings, getWordSets, undoKnown, getHistory, rememberVideo, videoUr
 import { parseJson3, buildSentences } from '../lib/transcript.js';
 import { TranscriptAnalysis } from '../lib/analysis.js';
 import { getDrafts } from '../lib/drafts.js';
-import { renderTranscript, refreshLines, updateActive, renderAnalysisState, setTranscriptStatus, hidePopover, tickLoop } from './transcript-view.js';
+import { renderTranscript, refreshLines, updateActive, renderAnalysisState, setTranscriptStatus, hidePopover, tickLoop, userPlayedOrPaused } from './transcript-view.js';
 import './level.js';
 import { resetPrep, render as renderPrep } from './prepare.js';
 import { renderCards, refreshCount } from './cards.js';
@@ -218,7 +218,13 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// Space must not also press the button that has the focus.
+document.addEventListener('keyup', (e) => {
+  if (e.key === ' ' && !e.target.closest?.('input, textarea, select')) e.preventDefault();
+});
+
 async function togglePlay() {
+  userPlayedOrPaused();
   const info = await toTab({ type: 'tt:toggle' });
   if (info) state.paused = info.paused;
 }
